@@ -1,335 +1,350 @@
-import io
 import time
 from datetime import datetime, timezone
+from io import StringIO
 
 import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
 import requests
 import streamlit as st
-from streamlit_autorefresh import st_autorefresh
 import yfinance as yf
 
-st.set_page_config(page_title="AI Trading Intelligence v2.0", page_icon="📈", layout="wide")
+# ---------------------------- PAGE / THEME ----------------------------
+st.set_page_config(page_title="Astra | Trading Intelligence", page_icon="◈", layout="wide",
+                   initial_sidebar_state="expanded")
 
-BINANCE = "https://api.binance.com"
-COINGECKO = "https://api.coingecko.com/api/v3"
-NASDAQ = "https://api.nasdaq.com/api/screener/stocks"
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap');
+:root { --bg:#080d18; --panel:#101827; --panel2:#151f30; --line:#253247; --muted:#91a0b7; --green:#18d6a0; --red:#ff657a; --blue:#6c9cff; }
+html, body, [class*="css"] { font-family:'DM Sans',sans-serif; }
+.stApp { background: radial-gradient(ellipse at 12% 0%, #14263b 0%, #080d18 48%); color:#eef4ff; }
+[data-testid="stHeader"] { background:rgba(8,13,24,.82); }
+[data-testid="stSidebar"] { background:#0c1422; border-right:1px solid #253247; }
+.block-container { padding-top:1.35rem; padding-bottom:3rem; max-width:1500px; }
+h1,h2,h3 { font-family:'Space Grotesk',sans-serif; letter-spacing:-.035em; }
+h1 { font-size:2.15rem !important; }
+p, label, span { color:inherit; }
+.hero { background:linear-gradient(120deg,rgba(24,214,160,.13),rgba(108,156,255,.10)); border:1px solid #2b4655; border-radius:20px; padding:22px 24px; margin-bottom:18px; }
+.brand { font-family:'Space Grotesk'; font-weight:700; letter-spacing:.04em; color:#f5f8ff; font-size:1.1rem; }
+.brand span { color:var(--green); }
+.subtle { color:var(--muted); font-size:.86rem; }
+.metric-card { background:linear-gradient(145deg,#131f30,#0f1725); border:1px solid #26364b; border-radius:16px; padding:16px 18px; min-height:102px; }
+.metric-label { color:#94a5bd; font-size:.78rem; text-transform:uppercase; letter-spacing:.08em; }
+.metric-value { color:#f4f7ff; font-family:'Space Grotesk'; font-size:1.55rem; font-weight:700; margin-top:5px; }
+.metric-note { color:#91a0b7; font-size:.75rem; margin-top:2px; }
+.section-title { font-family:'Space Grotesk'; font-size:1.12rem; font-weight:700; margin:1rem 0 .55rem; }
+div[data-testid="stDataFrame"] { border:1px solid #26364b; border-radius:12px; overflow:hidden; }
+.stButton button, .stDownloadButton button { border-radius:10px; font-weight:700; border:1px solid #2d4655; }
+.stButton button[kind="primary"] { background:linear-gradient(90deg,#0cae82,#18d6a0); color:#04130f; border:0; }
+[data-testid="stMetric"] { background:#111c2b; border:1px solid #26364b; padding:13px 15px; border-radius:14px; }
+[data-testid="stMetricLabel"] { color:#91a0b7; }
+[data-testid="stMetricValue"] { color:#f3f7ff; }
+div[data-baseweb="select"] > div, .stTextInput input { background:#111c2b; border-color:#2a3b52; border-radius:10px; }
+hr { border-color:#26364b; }
+.small-pill { display:inline-block; border:1px solid #30455d; background:#132236; color:#c7d6ea; border-radius:999px; padding:4px 10px; font-size:.72rem; margin-right:5px; }
+</style>
+""", unsafe_allow_html=True)
 
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
+API_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/122 Safari/537.36",
     "Accept": "application/json, text/plain, */*",
+    "Origin": "https://www.nasdaq.com",
+    "Referer": "https://www.nasdaq.com/market-activity/stocks/screener",
 }
+CG = "https://api.coingecko.com/api/v3"
+BN = "https://api.binance.com"
 
-st.title("📈 AI Trading Intelligence v2.0")
-st.caption("Full Market Scanner · IDX · US Stocks · Global Crypto · Binance Spot")
-st_autorefresh(interval=5 * 60 * 1000, key="market_refresh_5m")
-st.info(
-    "Refresh aplikasi ditargetkan setiap 5 menit. Ini bukan jaminan harga real-time. "
-    "Cakupan dan ketersediaan data mengikuti API publik, batas permintaan, lisensi, dan likuiditas. "
-    "Sinyal adalah skor aturan teknikal, bukan prediksi AI yang tervalidasi atau rekomendasi investasi."
-)
+st.markdown("""
+<div class="hero">
+  <div class="brand">◈ ASTRA <span>TRADING INTELLIGENCE</span></div>
+  <h1 style="margin:.45rem 0 .15rem">Market, in focus.</h1>
+  <div class="subtle">Satu terminal untuk memantau saham Indonesia, saham Amerika, dan aset kripto global.</div>
+  <div style="margin-top:13px"><span class="small-pill">IDX</span><span class="small-pill">US EQUITIES</span><span class="small-pill">GLOBAL CRYPTO</span><span class="small-pill">5-MIN CACHE</span></div>
+</div>
+""", unsafe_allow_html=True)
 
-def get_json(url, params=None, timeout=20):
-    r = requests.get(url, params=params, headers=HEADERS, timeout=timeout)
+def card(label, value, note=""):
+    st.markdown(f'<div class="metric-card"><div class="metric-label">{label}</div><div class="metric-value">{value}</div><div class="metric-note">{note}</div></div>', unsafe_allow_html=True)
+
+def get_json(url, params=None, headers=None, timeout=25):
+    r = requests.get(url, params=params, headers=headers or API_HEADERS, timeout=timeout)
     r.raise_for_status()
     return r.json()
 
-@st.cache_data(ttl=300, show_spinner=False)
-def load_crypto_global(pages=2):
-    rows = []
-    for page in range(1, pages + 1):
-        try:
-            data = get_json(
-                f"{COINGECKO}/coins/markets",
-                {"vs_currency": "usd", "order": "market_cap_desc", "per_page": 250,
-                 "page": page, "sparkline": "false"}
-            )
-            rows.extend(data)
-            time.sleep(1.2)
-        except Exception:
-            break
-    if not rows:
-        return pd.DataFrame()
-    df = pd.DataFrame(rows)
-    keep = [c for c in ["id", "symbol", "name", "current_price", "market_cap",
-                         "total_volume", "price_change_percentage_24h"] if c in df]
-    return df[keep].drop_duplicates("id")
-
-@st.cache_data(ttl=300, show_spinner=False)
-def load_binance_spot():
-    data = get_json(f"{BINANCE}/api/v3/exchangeInfo")
-    rows = []
-    for s in data.get("symbols", []):
-        if s.get("status") == "TRADING" and s.get("isSpotTradingAllowed"):
-            rows.append({
-                "symbol": s["symbol"], "baseAsset": s["baseAsset"],
-                "quoteAsset": s["quoteAsset"], "status": s["status"]
-            })
-    return pd.DataFrame(rows)
+# ---------------------------- UNIVERSES ----------------------------
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_idx_universe():
+    # IDX's public listed-company directory. If the page structure changes,
+    # show an explicit fallback instead of silently displaying an empty table.
+    url = "https://www.idx.co.id/id/data-pasar/data-saham/daftar-saham"
+    r = requests.get(url, headers=API_HEADERS, timeout=30)
+    r.raise_for_status()
+    tables = pd.read_html(StringIO(r.text))
+    candidates = []
+    for table in tables:
+        table.columns = [str(c).strip() for c in table.columns]
+        code_col = next((c for c in table.columns if c.lower() in ("kode", "kode saham", "code")), None)
+        if code_col:
+            tmp = table.copy()
+            tmp["Ticker"] = tmp[code_col].astype(str).str.strip().str.upper() + ".JK"
+            tmp = tmp[tmp["Ticker"].str.match(r"^[A-Z0-9]+\.JK$")]
+            if len(tmp) > len(candidates):
+                candidates = tmp.to_dict("records")
+    if not candidates:
+        raise ValueError("Tabel emiten IDX tidak ditemukan pada halaman resmi. Gunakan CSV daftar emiten sementara.")
+    return pd.DataFrame(candidates).drop_duplicates("Ticker").sort_values("Ticker")
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def load_us_universe():
-    data = get_json(NASDAQ, {"tableonly": "true", "limit": 5000, "offset": 0})
-    rows = data.get("data", {}).get("rows", [])
-    df = pd.DataFrame(rows)
-    if df.empty:
-        return df
-    # Remove warrants, units and test issues where identifiable; preserve ordinary listed tickers.
-    if "symbol" in df:
-        df["symbol"] = df["symbol"].astype(str).str.strip()
-        df = df[df["symbol"].ne("")]
+    # Public Nasdaq screener; paginate and query each major US exchange.
+    all_rows = []
+    for exchange in ["nasdaq", "nyse", "amex"]:
+        offset, limit = 0, 500
+        for _ in range(30):
+            params = {"tableonly":"true", "limit":str(limit), "offset":str(offset),
+                      "exchange":exchange, "download":"true"}
+            data = get_json("https://api.nasdaq.com/api/screener/stocks", params, API_HEADERS)
+            payload = data.get("data") or {}
+            rows = payload.get("rows") or (payload.get("table") or {}).get("rows") or []
+            if not rows:
+                break
+            all_rows.extend(rows)
+            if len(rows) < limit:
+                break
+            offset += limit
+            time.sleep(.12)
+    if not all_rows:
+        raise ValueError("Nasdaq screener tidak mengembalikan daftar. Coba lagi nanti atau gunakan CSV.")
+    df = pd.DataFrame(all_rows)
+    if "symbol" not in df.columns:
+        raise ValueError("Format jawaban Nasdaq berubah; kolom symbol tidak ditemukan.")
+    df["symbol"] = df["symbol"].astype(str).str.strip()
+    df = df[df["symbol"].str.match(r"^[A-Za-z0-9.\-]+$")]
+    df = df.drop_duplicates("symbol").sort_values("symbol")
     return df
 
-@st.cache_data(ttl=3600, show_spinner=False)
-def load_idx_from_url(url):
-    if not url.strip():
-        return pd.DataFrame()
-    df = pd.read_csv(url.strip())
-    cols = {c.lower().strip(): c for c in df.columns}
-    ticker_col = next((cols[k] for k in ["ticker", "symbol", "kode saham", "code"] if k in cols), None)
-    if not ticker_col:
-        return pd.DataFrame()
-    out = df.copy()
-    out["Ticker"] = out[ticker_col].astype(str).str.strip().str.upper()
-    out = out[out["Ticker"].ne("") & out["Ticker"].ne("NAN")]
-    out.loc[~out["Ticker"].str.endswith(".JK"), "Ticker"] += ".JK"
-    return out[["Ticker"]].drop_duplicates()
+@st.cache_data(ttl=300, show_spinner=False)
+def load_crypto_global(pages=4):
+    rows = []
+    for page in range(1, pages+1):
+        try:
+            payload = get_json(f"{CG}/coins/markets",
+                {"vs_currency":"usd","order":"market_cap_desc","per_page":250,"page":page,"sparkline":"false"},
+                {"User-Agent":API_HEADERS["User-Agent"], "Accept":"application/json"})
+            rows.extend(payload)
+            time.sleep(.8)
+        except Exception:
+            break
+    if not rows:
+        raise ValueError("CoinGecko tidak mengembalikan data. API publik mungkin sedang membatasi permintaan.")
+    df = pd.DataFrame(rows)
+    return df.drop_duplicates("id")
 
-def rsi(series, period=14):
-    delta = series.diff()
-    gain = delta.clip(lower=0).ewm(alpha=1/period, min_periods=period, adjust=False).mean()
-    loss = (-delta.clip(upper=0)).ewm(alpha=1/period, min_periods=period, adjust=False).mean()
-    rs = gain / loss.replace(0, np.nan)
-    return 100 - 100 / (1 + rs)
+@st.cache_data(ttl=300, show_spinner=False)
+def load_binance_spot():
+    payload = get_json(f"{BN}/api/v3/exchangeInfo")
+    rows = [{"symbol":s["symbol"],"baseAsset":s["baseAsset"],"quoteAsset":s["quoteAsset"]}
+            for s in payload.get("symbols",[])
+            if s.get("status")=="TRADING" and s.get("isSpotTradingAllowed")]
+    if not rows:
+        raise ValueError("Binance tidak mengembalikan pasangan Spot aktif.")
+    return pd.DataFrame(rows)
+
+# ---------------------------- MARKET DATA / ANALYSIS ----------------------------
+def rsi(s, n=14):
+    delta=s.diff()
+    gain=delta.clip(lower=0).ewm(alpha=1/n,min_periods=n,adjust=False).mean()
+    loss=(-delta.clip(upper=0)).ewm(alpha=1/n,min_periods=n,adjust=False).mean()
+    rs=gain/loss.replace(0,np.nan)
+    return 100-100/(1+rs)
 
 def analyze(df):
-    d = df.copy()
-    c = d["Close"]
-    d["EMA20"] = c.ewm(span=20, adjust=False).mean()
-    d["EMA50"] = c.ewm(span=50, adjust=False).mean()
-    d["EMA200"] = c.ewm(span=200, adjust=False).mean()
-    d["RSI14"] = rsi(c)
-    macd = c.ewm(span=12, adjust=False).mean() - c.ewm(span=26, adjust=False).mean()
-    d["MACD"] = macd
-    d["MACD_signal"] = macd.ewm(span=9, adjust=False).mean()
-    d["VolumeMA20"] = d["Volume"].rolling(20).mean()
+    d=df.copy()
+    c=d["Close"]
+    d["EMA20"]=c.ewm(span=20,adjust=False).mean()
+    d["EMA50"]=c.ewm(span=50,adjust=False).mean()
+    d["RSI14"]=rsi(c)
+    macd=c.ewm(span=12,adjust=False).mean()-c.ewm(span=26,adjust=False).mean()
+    d["MACD"]=macd
+    d["MACD Signal"]=macd.ewm(span=9,adjust=False).mean()
     return d
 
-def signal_for(row):
-    score, reasons = 0, []
-    if pd.notna(row.get("EMA20")) and pd.notna(row.get("EMA50")):
-        if row["Close"] > row["EMA20"] > row["EMA50"]:
-            score += 2; reasons.append("Harga di atas EMA20 dan EMA50")
-        elif row["Close"] < row["EMA20"] < row["EMA50"]:
-            score -= 2; reasons.append("Harga di bawah EMA20 dan EMA50")
-    if pd.notna(row.get("RSI14")):
-        if 50 <= row["RSI14"] < 70:
-            score += 1; reasons.append("RSI menunjukkan momentum positif")
-        elif row["RSI14"] < 30:
-            score += 1; reasons.append("RSI oversold; perlu konfirmasi")
-        elif row["RSI14"] >= 70:
-            reasons.append("RSI tinggi; waspadai jenuh beli")
-        elif row["RSI14"] < 45:
-            score -= 1; reasons.append("RSI menunjukkan momentum lemah")
-    if pd.notna(row.get("MACD")) and pd.notna(row.get("MACD_signal")):
-        if row["MACD"] > row["MACD_signal"]:
-            score += 1; reasons.append("MACD di atas garis sinyal")
-        else:
-            score -= 1; reasons.append("MACD di bawah garis sinyal")
-    signal = "BUY" if score >= 3 else "SELL" if score <= -2 else "HOLD"
-    return signal, score, reasons
+def make_signal(row):
+    score=0
+    if pd.notna(row["EMA20"]) and pd.notna(row["EMA50"]):
+        score += 2 if row["Close"]>row["EMA20"]>row["EMA50"] else (-2 if row["Close"]<row["EMA20"]<row["EMA50"] else 0)
+    if pd.notna(row["RSI14"]):
+        score += 1 if 50<=row["RSI14"]<70 else (-1 if row["RSI14"]<45 else 0)
+    if pd.notna(row["MACD"]) and pd.notna(row["MACD Signal"]):
+        score += 1 if row["MACD"]>row["MACD Signal"] else -1
+    return ("BUY" if score>=3 else "SELL" if score<=-2 else "HOLD"), score
 
 @st.cache_data(ttl=300, show_spinner=False)
-def fetch_yahoo(symbol, period, interval):
-    df = yf.download(symbol, period=period, interval=interval, auto_adjust=True,
-                     progress=False, threads=False)
-    if df is None or df.empty:
-        return pd.DataFrame()
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
-    df = df.rename_axis("Date").reset_index()
-    required = ["Open", "High", "Low", "Close", "Volume"]
-    if not all(c in df.columns for c in required):
-        return pd.DataFrame()
-    for c in required:
-        df[c] = pd.to_numeric(df[c], errors="coerce")
-    return df.dropna(subset=["Close"])
-
-@st.cache_data(ttl=300, show_spinner=False)
-def fetch_binance_klines(symbol, interval, limit=200):
-    data = get_json(f"{BINANCE}/api/v3/klines",
-                    {"symbol": symbol, "interval": interval, "limit": limit})
-    if not data:
-        return pd.DataFrame()
-    cols = ["OpenTime","Open","High","Low","Close","Volume","CloseTime",
-            "QuoteVolume","Trades","TakerBuyBase","TakerBuyQuote","Ignore"]
-    df = pd.DataFrame(data, columns=cols)
-    df["Date"] = pd.to_datetime(df["OpenTime"], unit="ms", utc=True)
+def get_yahoo(symbol, period="1y", interval="1d"):
+    d=yf.download(symbol,period=period,interval=interval,auto_adjust=True,progress=False,threads=False)
+    if d is None or d.empty: return pd.DataFrame()
+    if isinstance(d.columns,pd.MultiIndex): d.columns=d.columns.get_level_values(0)
+    d=d.reset_index()
+    required=["Close","Volume"]
+    if not all(x in d.columns for x in required): return pd.DataFrame()
     for c in ["Open","High","Low","Close","Volume"]:
-        df[c] = pd.to_numeric(df[c], errors="coerce")
-    return df[["Date","Open","High","Low","Close","Volume"]]
+        if c in d: d[c]=pd.to_numeric(d[c],errors="coerce")
+    return d.dropna(subset=["Close"])
 
-def scan_frame(items, market, max_scan, period, interval, quote_filter="USDT"):
-    selected = items[:max_scan]
-    results, errors = [], []
-    progress = st.progress(0, text=f"Memindai {market}...")
-    for i, item in enumerate(selected):
-        try:
-            if market == "Crypto Binance":
-                sym = item
-                raw = fetch_binance_klines(sym, interval, 200)
-                display = sym
-            else:
-                sym = item
-                raw = fetch_yahoo(sym, period, interval)
-                display = sym
-            if raw.empty or len(raw) < 35:
-                errors.append(f"{display}: data kosong/kurang.")
-            else:
-                d = analyze(raw)
-                last = d.iloc[-1]
-                sig, score, reasons = signal_for(last)
-                prev = d.iloc[-2]["Close"]
-                results.append({
-                    "Ticker": display, "Harga": float(last["Close"]),
-                    "Perubahan (%)": float((last["Close"]/prev-1)*100) if prev else np.nan,
-                    "RSI14": float(last["RSI14"]) if pd.notna(last["RSI14"]) else np.nan,
-                    "Skor": score, "Sinyal": sig,
-                    "Waktu data": str(pd.to_datetime(last["Date"]).strftime("%Y-%m-%d %H:%M"))
-                })
-        except Exception as e:
-            errors.append(f"{item}: {str(e)[:140]}")
-        progress.progress((i+1)/max(1, len(selected)), text=f"{market}: {i+1}/{len(selected)}")
-        # Avoid burst requests against public endpoints.
-        if market == "Crypto Binance":
-            time.sleep(0.08)
-        else:
-            time.sleep(0.15)
-    progress.empty()
-    return pd.DataFrame(results), errors
+@st.cache_data(ttl=300, show_spinner=False)
+def get_binance(symbol, interval="1d"):
+    data=get_json(f"{BN}/api/v3/klines",{"symbol":symbol,"interval":interval,"limit":200})
+    cols=["time","Open","High","Low","Close","Volume","close_time","qv","trades","tb","tq","ignore"]
+    d=pd.DataFrame(data,columns=cols)
+    d["Date"]=pd.to_datetime(d["time"],unit="ms",utc=True)
+    for c in ["Open","High","Low","Close","Volume"]: d[c]=pd.to_numeric(d[c],errors="coerce")
+    return d[["Date","Open","High","Low","Close","Volume"]]
 
+# ---------------------------- SIDEBAR ----------------------------
 with st.sidebar:
-    st.header("Pengaturan scanner")
-    market = st.selectbox("Pasar", ["Crypto Global", "Crypto Binance", "Saham US", "Saham Indonesia"])
-    st.caption("Cache data: 5 menit. Tekan tombol refresh untuk meminta data terbaru.")
-    period = st.selectbox("Riwayat saham", ["1y", "2y", "5y"], index=0)
-    interval_label = st.selectbox("Interval candle", ["Harian", "60 menit", "15 menit", "5 menit"], index=0)
-    interval_map = {"Harian":"1d", "60 menit":"60m", "15 menit":"15m", "5 menit":"5m"}
-    interval = interval_map[interval_label]
-    max_scan = st.selectbox("Maksimum aset per pemindaian", [25, 50, 100, 200], index=1)
-    auto_scan = st.checkbox("Pindai ulang otomatis setiap 5 menit", value=False, help="Saat aktif, aplikasi akan memindai ulang aset terpilih pada setiap siklus refresh. Batasi jumlah aset agar tidak melewati rate limit.")
-    if st.button("🔄 Refresh data sekarang", use_container_width=True):
+    st.markdown('<div class="brand" style="font-size:1.25rem">◈ ASTRA<span> / TERMINAL</span></div>',unsafe_allow_html=True)
+    st.caption("TRADING INTELLIGENCE · v2.1")
+    page=st.radio("WORKSPACE",["Market Overview","Full Market Scanner","Asset Detail","Panduan & Status"],label_visibility="visible")
+    st.divider()
+    st.markdown("**PREFERENCES**")
+    interval_label=st.selectbox("Timeframe",["1D","1H","15m","5m"],index=0)
+    interval_map={"1D":"1d","1H":"60m","15m":"15m","5m":"5m"}
+    interval=interval_map[interval_label]
+    period=st.selectbox("Riwayat saham",["6mo","1y","2y"],index=1)
+    st.caption("Universe di-cache 1 jam (daftar); data harga di-cache 5 menit.")
+    if st.button("⟳ Refresh data",use_container_width=True):
         st.cache_data.clear()
         st.rerun()
-    st.caption("Pemindaian semua ribuan simbol sekaligus tidak disarankan pada hosting gratis.")
+    st.divider()
+    st.markdown('<div class="subtle">Data publik dapat tertunda, dibatasi, atau berubah. Tidak ada eksekusi order.</div>',unsafe_allow_html=True)
 
-st.subheader("1. Universe / daftar aset")
-universe = pd.DataFrame()
-items = []
-universe_error = None
-
-try:
-    if market == "Crypto Global":
-        pages = st.sidebar.selectbox("Halaman CoinGecko (250 aset/halaman)", [1,2,4], index=1)
-        universe = load_crypto_global(pages)
-        if not universe.empty:
-            universe = universe.rename(columns={
-                "id":"ID", "symbol":"Simbol", "name":"Nama",
-                "current_price":"Harga USD", "market_cap":"Market Cap USD",
-                "total_volume":"Volume 24j USD", "price_change_percentage_24h":"Perubahan 24j (%)"
-            })
-            items = universe["ID"].astype(str).tolist()
-    elif market == "Crypto Binance":
-        quote = st.selectbox("Quote asset", ["USDT", "FDUSD", "BTC", "ETH", "USDC"], index=0)
-        universe = load_binance_spot()
-        if not universe.empty:
-            universe = universe[universe["quoteAsset"] == quote].sort_values("symbol")
-            items = universe["symbol"].tolist()
-    elif market == "Saham US":
-        universe = load_us_universe()
-        if not universe.empty:
-            items = universe["symbol"].astype(str).tolist()
-    else:
-        st.warning("Untuk menghindari daftar emiten yang kedaluwarsa, unggah CSV daftar emiten IDX yang diperoleh dari sumber resmi BEI atau sumber berlisensi.")
-        uploaded = st.file_uploader("Unggah CSV emiten IDX (kolom ticker/symbol/kode saham)", type=["csv"])
-        if uploaded:
-            raw_csv = pd.read_csv(uploaded)
-            cols = {c.lower().strip(): c for c in raw_csv.columns}
-            ticker_col = next((cols[k] for k in ["ticker","symbol","kode saham","code"] if k in cols), None)
-            if ticker_col:
-                universe = pd.DataFrame({"Ticker": raw_csv[ticker_col].astype(str).str.upper().str.strip()})
-                universe.loc[~universe["Ticker"].str.endswith(".JK"), "Ticker"] += ".JK"
-                items = universe["Ticker"].drop_duplicates().tolist()
-            else:
-                st.error("CSV harus memiliki kolom ticker, symbol, kode saham, atau code.")
-except Exception as e:
-    universe_error = str(e)
-
-if universe_error:
-    st.error(f"Gagal memuat daftar aset: {universe_error}")
-if universe.empty:
-    st.warning("Daftar aset belum berhasil dimuat. Periksa koneksi/API atau unggah daftar IDX.")
-else:
-    st.metric("Aset tersedia pada daftar", f"{len(universe):,}")
-    search = st.text_input("Cari aset dalam daftar", placeholder="Ketik nama, ticker, atau simbol...")
-    view = universe.copy()
-    if search:
-        mask = view.astype(str).apply(lambda col: col.str.contains(search, case=False, na=False)).any(axis=1)
-        view = view[mask]
-    st.dataframe(view.head(1000), use_container_width=True, hide_index=True)
-    st.caption("Tabel menampilkan maksimal 1.000 baris pertama hasil filter. Daftar lengkap dipakai sebagai universe pemindaian.")
-
-st.divider()
-st.subheader("2. Pemindaian sinyal")
-if items:
-    scan_count = min(len(items), max_scan)
-    st.caption(f"Urutan pemindaian saat ini: {scan_count} dari {len(items):,} aset. "
-               "Untuk crypto global, pemindaian harga menggunakan pasangan Binance USDT jika tersedia.")
-    run_scan = st.button(f"▶ Pindai {scan_count} aset", type="primary") or (auto_scan and st.session_state.get("_auto_scan_ready", True))
-    if run_scan:
-        if market == "Crypto Global":
-            # CoinGecko IDs are matched to Binance base assets where possible.
+# ---------------------------- UNIVERSE LOAD ----------------------------
+market_choice = None
+if page in ["Market Overview","Full Market Scanner","Asset Detail"]:
+    if page=="Market Overview":
+        st.markdown('<div class="section-title">Market Overview <span class="subtle">/ snapshot universe</span></div>',unsafe_allow_html=True)
+        col1,col2,col3=st.columns(3)
+        for col, title, fn in [(col1,"IDX",load_idx_universe),(col2,"US EQUITIES",load_us_universe),(col3,"GLOBAL CRYPTO",load_crypto_global)]:
             try:
-                bx = load_binance_spot()
-                available = set(bx.loc[bx["quoteAsset"] == "USDT", "baseAsset"].str.lower())
-                symbols = universe[universe["Simbol"].str.lower().isin(available)]["Simbol"].str.upper().tolist()
-                items_to_scan = [s + "USDT" for s in symbols[:max_scan]]
-                result, errors = scan_frame(items_to_scan, "Crypto Binance", max_scan, period, interval)
+                with st.spinner(f"Memuat {title}..."):
+                    df=fn()
+                with col: card(title,f"{len(df):,}","instrumen dalam daftar yang berhasil dimuat")
             except Exception as e:
-                result, errors = pd.DataFrame(), [str(e)]
-        else:
-            result, errors = scan_frame(items, market, max_scan, period, interval)
-        st.session_state["last_scan"] = result
-        st.session_state["last_errors"] = errors
-        st.session_state["last_scan_market"] = market
-        st.session_state["_auto_scan_ready"] = True
-
-if "last_scan" in st.session_state:
-    result = st.session_state["last_scan"]
-    st.subheader(f"Hasil terakhir — {st.session_state.get('last_scan_market','')}")
-    if not result.empty:
-        f1, f2 = st.columns(2)
-        with f1:
-            signal_filter = st.multiselect("Filter sinyal", ["BUY","HOLD","SELL"], default=["BUY","HOLD","SELL"])
-        with f2:
-            sort_by = st.selectbox("Urutkan berdasarkan", ["Skor", "Perubahan (%)", "RSI14"], index=0)
-        shown = result[result["Sinyal"].isin(signal_filter)].sort_values(sort_by, ascending=False)
-        a,b,c,d = st.columns(4)
-        a.metric("Berhasil dianalisis", len(result))
-        b.metric("BUY", int((result["Sinyal"]=="BUY").sum()))
-        c.metric("HOLD", int((result["Sinyal"]=="HOLD").sum()))
-        d.metric("SELL", int((result["Sinyal"]=="SELL").sum()))
-        st.dataframe(shown, use_container_width=True, hide_index=True)
-        st.download_button("⬇️ Unduh hasil CSV", shown.to_csv(index=False).encode("utf-8-sig"),
-                           "ai_trading_scan_v2.csv", "text/csv")
+                with col: card(title,"—","sumber belum tersedia")
+                st.warning(f"{title}: {e}")
+        st.markdown('<div class="section-title">Market access</div>',unsafe_allow_html=True)
+        st.write("Pilih Full Market Scanner di menu kiri untuk menelusuri dan memindai aset.")
+        st.caption("Angka universe menunjukkan jumlah instrumen yang berhasil diambil dari sumber daftar, bukan jumlah aset yang sedang diperdagangkan atau dijamin memiliki data historis.")
+    elif page=="Full Market Scanner":
+        st.markdown('<div class="section-title">Full Market Scanner</div>',unsafe_allow_html=True)
+        mkt=st.selectbox("Pilih pasar",["Saham Indonesia (IDX)","Saham Amerika (US)","Crypto Global","Binance Spot"])
+        try:
+            with st.spinner("Mengambil daftar instrumen..."):
+                if mkt=="Saham Indonesia (IDX)": uni=load_idx_universe()
+                elif mkt=="Saham Amerika (US)": uni=load_us_universe()
+                elif mkt=="Crypto Global": uni=load_crypto_global()
+                else: uni=load_binance_spot()
+            st.success(f"{len(uni):,} instrumen berhasil dimuat dari sumber data.")
+            q=st.text_input("Cari ticker / nama",placeholder="Contoh: BBCA, Apple, bitcoin, BTCUSDT")
+            shown=uni.copy()
+            if q:
+                mask=shown.astype(str).apply(lambda x:x.str.contains(q,case=False,na=False)).any(axis=1)
+                shown=shown[mask]
+            st.dataframe(shown.head(1000),use_container_width=True,hide_index=True)
+            st.caption(f"Menampilkan {min(len(shown),1000):,} dari {len(shown):,} hasil. Gunakan pencarian untuk menemukan instrumen.")
+            max_assets=st.select_slider("Jumlah aset untuk dipindai",options=[10,25,50,100],value=25)
+            if mkt=="Crypto Global":
+                st.caption("Untuk analisis harga crypto global, sistem mencocokkan simbol dengan pasangan Binance USDT yang aktif.")
+            if st.button("▶ Jalankan pemindaian",type="primary"):
+                if mkt=="Saham Indonesia (IDX)":
+                    symbols=uni["Ticker"].astype(str).tolist()
+                    kind="yahoo"
+                elif mkt=="Saham Amerika (US)":
+                    symbols=uni["symbol"].astype(str).tolist()
+                    kind="yahoo"
+                elif mkt=="Binance Spot":
+                    symbols=uni[uni["quoteAsset"]=="USDT"]["symbol"].astype(str).tolist()
+                    kind="binance"
+                else:
+                    bx=load_binance_spot()
+                    supported=set(bx.loc[bx.quoteAsset=="USDT","baseAsset"].str.lower())
+                    symbols=[str(s).upper()+"USDT" for s in uni.loc[uni.symbol.str.lower().isin(supported),"symbol"].drop_duplicates()]
+                    kind="binance"
+                symbols=symbols[:max_assets]
+                out=[]; errors=[]
+                bar=st.progress(0)
+                for i,sym in enumerate(symbols):
+                    try:
+                        raw=get_binance(sym,interval) if kind=="binance" else get_yahoo(sym,period,interval)
+                        if len(raw)<35: raise ValueError("data historis tidak cukup")
+                        d=analyze(raw); last=d.iloc[-1]; prev=d.iloc[-2]["Close"]
+                        sig,score=make_signal(last)
+                        out.append({"Ticker":sym,"Harga":float(last["Close"]),
+                                    "Perubahan (%)":float((last["Close"]/prev-1)*100) if prev else np.nan,
+                                    "RSI14":float(last["RSI14"]) if pd.notna(last["RSI14"]) else np.nan,
+                                    "Skor":score,"Sinyal":sig})
+                    except Exception as e: errors.append(f"{sym}: {str(e)[:100]}")
+                    bar.progress((i+1)/max(1,len(symbols)))
+                    time.sleep(.12)
+                st.session_state["scan_result"]=pd.DataFrame(out)
+                st.session_state["scan_errors"]=errors
+                st.session_state["scan_market"]=mkt
+            if "scan_result" in st.session_state:
+                res=st.session_state["scan_result"]
+                if not res.empty:
+                    st.markdown("#### Hasil pemindaian")
+                    filt=st.multiselect("Filter sinyal",["BUY","HOLD","SELL"],default=["BUY","HOLD","SELL"])
+                    st.dataframe(res[res.Sinyal.isin(filt)].sort_values("Skor",ascending=False),
+                                 use_container_width=True,hide_index=True)
+                    st.download_button("Download CSV",res.to_csv(index=False).encode("utf-8-sig"),
+                                       "astra_scan.csv","text/csv")
+                else: st.info("Belum ada data berhasil dianalisis. Periksa catatan sumber data.")
+                if st.session_state.get("scan_errors"):
+                    with st.expander(f"Detail aset gagal ({len(st.session_state['scan_errors'])})"):
+                        st.write(st.session_state["scan_errors"][:100])
+        except Exception as e:
+            st.error(f"Tidak dapat memuat daftar {mkt}: {e}")
+            st.info("Coba Refresh data. Jika sumber sedang membatasi akses, coba kembali nanti. Jangan menganggap tabel kosong sebagai tidak ada emiten.")
     else:
-        st.warning("Belum ada aset yang berhasil dianalisis pada pemindaian terakhir.")
-    errs = st.session_state.get("last_errors", [])
-    if errs:
-        with st.expander(f"Catatan data ({len(errs)})"):
-            st.write(errs[:100])
+        st.markdown('<div class="section-title">Asset Detail</div>',unsafe_allow_html=True)
+        asset=st.text_input("Masukkan ticker",value="BBCA.JK",placeholder="BBCA.JK / AAPL / BTC-USD")
+        if st.button("Tampilkan analisis",type="primary"):
+            try:
+                raw=get_yahoo(asset,period,interval)
+                if raw.empty: st.error("Ticker tidak ditemukan atau data tidak tersedia.")
+                else:
+                    d=analyze(raw); last=d.iloc[-1]
+                    sig,score=make_signal(last)
+                    a,b,c,dcol=st.columns(4)
+                    a.metric("Last price",f"{last['Close']:,.4f}")
+                    b.metric("RSI 14",f"{last['RSI14']:.1f}" if pd.notna(last["RSI14"]) else "—")
+                    c.metric("Signal",sig)
+                    dcol.metric("Rule score",score)
+                    fig=go.Figure()
+                    fig.add_trace(go.Candlestick(x=d.iloc[:,0],open=d["Open"],high=d["High"],low=d["Low"],close=d["Close"],name="Price"))
+                    fig.add_trace(go.Scatter(x=d.iloc[:,0],y=d["EMA20"],name="EMA20",line=dict(color="#18d6a0",width=1.5)))
+                    fig.add_trace(go.Scatter(x=d.iloc[:,0],y=d["EMA50"],name="EMA50",line=dict(color="#6c9cff",width=1.5)))
+                    fig.update_layout(template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)",
+                                      height=480,margin=dict(l=10,r=10,t=30,b=10),xaxis_rangeslider_visible=False)
+                    st.plotly_chart(fig,use_container_width=True)
+            except Exception as e: st.error(f"Gagal mengambil data: {e}")
+else:
+    st.markdown('<div class="section-title">Panduan & Status</div>',unsafe_allow_html=True)
+    st.markdown("""
+    **Mengapa daftar bisa kosong?**
+    - Sumber publik dapat memblokir request, mengubah format, atau membatasi jumlah permintaan.
+    - IDX dan Nasdaq screener bukan feed harga real-time.
+    - Saham/koin yang tercantum belum tentu memiliki data historis yang cukup untuk indikator.
 
-st.divider()
-st.caption("v2.0 · Analisis berbasis aturan teknikal · Tidak mengeksekusi transaksi · "
-           "Sumber publik dapat membatasi akses dan tidak selalu real-time. "
-           "Validasi data, likuiditas, biaya, dan strategi melalui backtesting/paper trading.")
+    **Status fitur**
+    - Universe IDX: daftar emiten dari direktori resmi BEI (best-effort; halaman dapat berubah).
+    - Universe US: Nasdaq public screener untuk NASDAQ, NYSE, dan AMEX (best-effort).
+    - Crypto: CoinGecko market list; Binance Spot untuk pasangan trading aktif.
+    - Sinyal: aturan EMA20/50, RSI14, dan MACD; belum model ML prediktif.
+    - Refresh: cache 5 menit untuk data pasar; universe saham di-cache 1 jam.
+
+    **Penting:** ini alat riset dan edukasi, bukan saran investasi. Uji strategi dengan backtesting dan paper trading.
+    """)
+st.markdown("---")
+st.markdown('<div class="subtle">ASTRA Trading Intelligence v2.1 · UI original dengan inspirasi terminal trading modern · No broker connection · No auto execution</div>',unsafe_allow_html=True)
